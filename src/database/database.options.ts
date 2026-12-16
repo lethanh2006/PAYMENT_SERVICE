@@ -56,6 +56,14 @@ export function paymentDatabaseOptions(): TypeOrmModuleOptions &
     synchronize: false,
     retryAttempts: 10,
     retryDelay: 3000,
-    ssl: sslEnabled ? { rejectUnauthorized: false } : false,
+    poolSize: 10,
+    connectTimeoutMS: 5_000,
+    extra: {
+      idleTimeoutMillis: 30_000,
+      // Câu lệnh hoặc transaction treo không được giữ kết nối của pool vô thời hạn.
+      statement_timeout: 15_000,
+      idle_in_transaction_session_timeout: 15_000,
+    },
+    ssl: sslEnabled ? { rejectUnauthorized: true } : false,
   };
 }

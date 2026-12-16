@@ -4,6 +4,7 @@ import type { DataSource } from 'typeorm';
 import { appLogger } from '../../common/logging/logger';
 import type { RabbitMQService } from '../rabbitmq/rabbitmq.service';
 import { OutboxPublisher } from './outbox.publisher';
+import { OutboxRepository } from './outbox.repository';
 
 describe('OutboxPublisher logging', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -44,7 +45,11 @@ describe('OutboxPublisher logging', () => {
       ),
     } as unknown as ConfigService;
     const errorSpy = jest.spyOn(appLogger, 'error').mockImplementation();
-    const publisher = new OutboxPublisher(dataSource, rabbitMQ, config);
+    const publisher = new OutboxPublisher(
+      new OutboxRepository(dataSource),
+      rabbitMQ,
+      config,
+    );
 
     await publisher.flush();
 
@@ -98,7 +103,11 @@ describe('OutboxPublisher logging', () => {
       get: jest.fn().mockReturnValue(undefined),
     } as unknown as ConfigService;
     const warnSpy = jest.spyOn(appLogger, 'warn').mockImplementation();
-    const publisher = new OutboxPublisher(dataSource, rabbitMQ, config);
+    const publisher = new OutboxPublisher(
+      new OutboxRepository(dataSource),
+      rabbitMQ,
+      config,
+    );
 
     await publisher.flush();
 

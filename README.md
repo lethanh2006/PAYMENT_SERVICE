@@ -4,8 +4,7 @@ Payment Service tạo link và mã QR PayOS cho đơn hàng Canteen, nhận webh
 lưu toàn bộ trạng thái thanh toán trong PostgreSQL. Service không dùng MongoDB hoặc
 Redis.
 
-Xem [COMMON.md](COMMON.md) để đọc luồng request, cấu trúc code dùng chung và
-trạng thái Payment trong cấu hình VPS.
+Xem [COMMON.md](COMMON.md) để đọc luồng request và cấu trúc code dùng chung.
 
 ## Kho dữ liệu
 
@@ -78,6 +77,15 @@ host nội bộ `payment-postgres:5432`. PostgreSQL chỉ được publish ra
 npm run build
 npm test -- --runInBand
 npm run lint
+```
+
+Migration TypeORM tự chạy khi service khởi động. Xem, chạy hoặc hoàn tác bằng tay (đọc `.env`
+như service):
+
+```bash
+npm run migration:show
+npm run migration:run
+npm run migration:revert
 ```
 
 `GET /health` là liveness; `GET /health/ready` kiểm tra PostgreSQL và RabbitMQ.

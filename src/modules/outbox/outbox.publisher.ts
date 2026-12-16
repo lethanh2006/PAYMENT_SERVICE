@@ -5,19 +5,10 @@ import {
   runWithLogContext,
   sanitizeText,
 } from '@nrapp/observability';
-import { DataSource, type QueryResult } from 'typeorm';
 
 import { appLogger } from '../../common/logging/logger';
 import { RabbitMQService } from '../rabbitmq/rabbitmq.service';
-
-interface ClaimedOutboxEvent {
-  id: string;
-  aggregate_id: string;
-  event_type: string;
-  payload: Record<string, unknown>;
-  request_id: string | null;
-  attempt_count: number;
-}
+import { type ClaimedOutboxEvent, OutboxRepository } from './outbox.repository';
 
 @Injectable()
 export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
@@ -27,7 +18,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
   private running = false;
 
   constructor(
-    private readonly dataSource: DataSource,
+    private readonly outbox: OutboxRepository,
     private readonly rabbitMQService: RabbitMQService,
     configService: ConfigService,
   ) {
@@ -65,7 +56,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     }
     this.running = true;
     try {
-      const events = await this.claimBatch();
+      const events = await this.outbox.claimBatch();
       for (const event of events) {
         await this.publishOne(event);
       }
@@ -90,40 +81,6 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async claimBatch(): Promise<ClaimedOutboxEvent[]> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    try {
-      const rawResult: unknown = await queryRunner.query(
-        `
-          WITH candidates AS (
-            SELECT id
-            FROM outbox_events
-            WHERE published_at IS NULL
-              AND failed_at IS NULL
-              AND next_attempt_at <= now()
-            ORDER BY created_at
-            FOR UPDATE SKIP LOCKED
-            LIMIT 20
-          )
-          UPDATE outbox_events AS event
-          SET attempt_count = event.attempt_count + 1,
-              next_attempt_at = now() + interval '30 seconds'
-          FROM candidates
-          WHERE event.id = candidates.id
-          RETURNING event.id, event.aggregate_id, event.event_type,
-                    event.payload, event.request_id, event.attempt_count
-        `,
-        [],
-        true,
-      );
-      const result = rawResult as QueryResult<ClaimedOutboxEvent>;
-      return result.records;
-    } finally {
-      await queryRunner.release();
-    }
-  }
-
   private async publishOne(event: ClaimedOutboxEvent): Promise<void> {
     const queueName = 'canteen.payment.succeeded.v1';
     await runWithLogContext(
@@ -138,12 +95,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
             correlationId: event.aggregate_id,
             requestId: event.request_id,
           });
-          await this.dataSource.query(
-            `UPDATE outbox_events
-                 SET published_at = now(), last_error = NULL
-                 WHERE id = $1 AND published_at IS NULL AND failed_at IS NULL`,
-            [event.id],
-          );
+          await this.outbox.markPublished(event.id);
         } catch (error: unknown) {
           await this.recordPublishFailure(event, error);
         }
@@ -158,18 +110,11 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     const exhausted =
       this.maxAttempts > 0 && event.attempt_count >= this.maxAttempts;
     const delaySeconds = Math.min(300, 2 ** Math.min(event.attempt_count, 8));
-    await this.dataSource.query(
-      `UPDATE outbox_events
-       SET last_error = $2,
-           next_attempt_at = now() + ($3 * interval '1 second'),
-           failed_at = CASE WHEN $4 THEN now() ELSE failed_at END
-       WHERE id = $1 AND published_at IS NULL AND failed_at IS NULL`,
-      [
-        event.id,
-        sanitizeText(toMessage(error)).slice(0, 500),
-        delaySeconds,
-        exhausted,
-      ],
+    await this.outbox.recordFailure(
+      event.id,
+      sanitizeText(toMessage(error)).slice(0, 500),
+      delaySeconds,
+      exhausted,
     );
 
     const context = {

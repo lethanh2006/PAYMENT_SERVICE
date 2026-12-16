@@ -28,16 +28,15 @@ với PayOS nằm trong `modules/payment`. Webhook và đối soát cùng ghi ti
 trong `PaymentRepository`. Route `orders/:orderId/release-links` (Gateway gọi sau khi
 Canteen huỷ đơn hoặc thu tiền mặt) được tin nhờ chữ ký gắn mã đơn và lý do, không kiểm
 quyền theo người gọi. Giải thích đầy đủ: [PAYMENT.md](PAYMENT.md).
-Transaction và migrations nằm trong `database`; phát sự kiện thanh toán
+Cấu hình TypeORM, entity và migration nằm trong `database`; truy vấn nằm trong các repository
+(`payment.repository.ts`, `refund.repository.ts`, `outbox.repository.ts`); phát sự kiện thanh toán
 nằm trong `modules/outbox` và `modules/rabbitmq`. Payment cũng **nhận** message:
 `CanteenUnappliedConsumer` đọc queue `payment.canteen.payment.unapplied.v1` (Canteen báo tiền
 không áp được vào đơn) và mở hồ sơ hoàn tiền qua `RefundService`; `RefundController`
 (`/api/payment/refunds`) cho nhân viên xem và chốt. `RabbitMQService` chỉ ack sau khi xử lý
 xong, lỗi tạm chép sang `<queue>.retry`, message hỏng sang `<queue>.dead`.
 
-Gateway mở các route `/api/payment/*` và chuyển webhook PayOS tới đây. Trong
-`backend/compose.vps.yaml`, Payment và PostgreSQL của nó vẫn ở profile
-`payment-later`; phải bật profile này (và cấu hình PayOS) trước khi dùng trên server.
+Gateway mở các route `/api/payment/*` và chuyển webhook PayOS tới đây.
 
 `@nrapp/observability` từ repo Logger cung cấp logger và request ID dùng chung.
 Chỉ tạo thư mục khi có code dùng thật; test đặt cạnh file được kiểm tra.

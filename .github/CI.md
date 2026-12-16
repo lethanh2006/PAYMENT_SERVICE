@@ -1,18 +1,14 @@
-# CI/CD trên GitHub
+# CI trên GitHub
 
-Workflow trong repo này là caller mỏng; logic thực thi nằm trong Logger:
-
-- [Reusable Node CI](https://github.com/lethanh2006/Logger/blob/3edef57e4ab192832b7a2d5465b2948592a55125/.github/workflows/reusable-node-ci.yml)
-- [Reusable VPS CD](https://github.com/lethanh2006/Logger/blob/3edef57e4ab192832b7a2d5465b2948592a55125/.github/workflows/reusable-vps-cd.yml)
-
-Caller và `platform-ref` được pin cùng full commit SHA, không dùng `@main`.
-Nhờ vậy một thay đổi nền tảng không âm thầm ảnh hưởng mọi repository.
-
-## CI
+Workflow trong repo này là caller mỏng; logic thực thi nằm trong
+[reusable Node CI](https://github.com/lethanh2006/Logger/blob/8f26f109b44c5fb0454a911d9dd8c601350c6281/.github/workflows/reusable-node-ci.yml)
+của Logger. `uses:` và `platform-ref` được pin cùng full commit SHA, không dùng `@main`,
+nên một thay đổi nền tảng không âm thầm ảnh hưởng mọi repository.
 
 Mỗi push, Pull Request hoặc lần chạy thủ công sẽ cài dependency bằng `npm ci`,
 chặn lỗ hổng production mức critical, lint, kiểm tra format, chạy test và build.
-CI không cần `.env` thật hoặc các dependency runtime như MongoDB/RabbitMQ.
+CI không cần `.env` thật hoặc các dependency runtime như database hay RabbitMQ.
+Nhánh này chỉ chạy local nên không có workflow triển khai.
 
 Chạy tương tự ở local:
 
@@ -26,19 +22,10 @@ npm test -- --ci --runInBand
 npm run build
 ```
 
-## Payment chưa có CD
-
-Payment chỉ dùng shared CI. Không thêm `cd.yml`, không cấu hình key deploy và
-không khởi động Payment/PostgreSQL trên VPS cho tới khi PayOS được cấu hình và
-kế hoạch migration, webhook, backup, đối soát đã được nghiệm thu.
-
 ## Nâng phiên bản nền tảng
 
-1. Commit và push thay đổi reusable workflow/asset vào Logger.
+1. Commit và push thay đổi reusable workflow vào Logger.
 2. Lấy full SHA Logger mới và cập nhật cả `uses:` lẫn `platform-ref` trên
    một service canary.
-3. Chờ CI/CD canary và healthcheck VPS thành công.
+3. Chờ CI của canary thành công.
 4. Cập nhật cùng SHA cho các service còn lại.
-
-Các chi tiết bảo mật, receiver và rollback nằm trong
-[Logger README](https://github.com/lethanh2006/Logger/blob/3edef57e4ab192832b7a2d5465b2948592a55125/README.md).
