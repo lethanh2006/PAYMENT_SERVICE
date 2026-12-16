@@ -20,8 +20,8 @@ export class OutboxRepository {
 
   /**
    * Nhận tối đa 20 sự kiện đến hạn và hoãn chúng 30 giây; worker khác bỏ qua dòng đang bị
-   * khóa (`SKIP LOCKED`). SQL thuần vì QueryBuilder không ghép được UPDATE với CTE
-   * `FOR UPDATE SKIP LOCKED` thành một câu lệnh.
+   * khóa (`SKIP LOCKED`). SQL thuần: QueryBuilder dựng được CTE này, nhưng phần khóa và các điều
+   * kiện vẫn phải viết thành chuỗi SQL ghép vào, nên viết thẳng để đọc trọn một câu lệnh.
    */
   async claimBatch(): Promise<ClaimedOutboxEvent[]> {
     const [rows] = await this.dataSource.query<[ClaimedOutboxEvent[], number]>(

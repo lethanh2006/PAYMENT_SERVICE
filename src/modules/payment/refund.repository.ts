@@ -48,9 +48,9 @@ export type ResolveResult =
 
 /**
  * Mở hồ sơ trong transaction của bên gọi; giao dịch đã có hồ sơ thì bỏ qua, nên gọi lại (webhook
- * trùng, Canteen gửi lại) không sinh hồ sơ thứ hai. Trả `true` nếu vừa mở hồ sơ mới. SQL thuần vì
- * `ON CONFLICT (provider_event_id) DO NOTHING RETURNING` vừa chặn trùng vừa cho biết có chèn hay
- * không trong cùng một câu lệnh.
+ * trùng, Canteen gửi lại) không sinh hồ sơ thứ hai. Trả `true` nếu vừa mở hồ sơ mới. SQL thuần để
+ * chỉ bỏ qua đúng trùng `provider_event_id`: `orIgnore()` của TypeORM sinh `ON CONFLICT DO NOTHING`
+ * không nêu cột, bỏ qua cả trùng ở ràng buộc khác.
  */
 export async function insertRefundCase(
   manager: EntityManager,

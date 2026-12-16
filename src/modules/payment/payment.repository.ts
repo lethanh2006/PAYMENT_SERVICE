@@ -275,8 +275,9 @@ export class PaymentRepository {
   ): Promise<WebhookProcessingResult> {
     return this.dataSource.transaction(async (manager) => {
       const receiptId = randomUUID();
-      // SQL thuần vì `ON CONFLICT ... DO NOTHING RETURNING` vừa chặn webhook trùng vừa cho biết
-      // có chèn hay không trong cùng một câu lệnh.
+      // SQL thuần để chỉ bỏ qua đúng webhook trùng `(provider, provider_event_id)`: `orIgnore()` của
+      // TypeORM sinh `ON CONFLICT DO NOTHING` không nêu cột, bỏ qua cả trùng ở ràng buộc khác.
+      // `RETURNING id` cho biết có chèn hay không.
       const inserted = await manager.query<Array<{ id: string }>>(
         `INSERT INTO webhook_receipts (id, provider, provider_event_id, payload_hash, status)
          VALUES ($1, 'PAYOS', $2, $3, 'RECEIVED')
