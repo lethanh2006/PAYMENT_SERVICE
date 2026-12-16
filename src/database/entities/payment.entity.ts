@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -25,16 +26,40 @@ export enum PaymentProvider {
   PAYOS = 'PAYOS',
 }
 
-const bigintNumberTransformer = {
+export const bigintNumberTransformer = {
   to: (value: number | null): number | null => value,
   from: (value: string | null): number | null =>
     value === null ? null : Number(value),
 };
 
 @Entity({ name: 'payments' })
+@Check('ck_payments_amount_positive', '"amount" > 0')
+@Check('ck_payments_currency', `"currency" = 'VND'`)
+@Check(
+  'ck_payments_status',
+  `"status" IN ('PENDING', 'SUCCESS', 'FAILED', 'EXPIRED', 'CANCELLED', 'REVIEW_REQUIRED', 'REFUNDED')`,
+)
+@Check('ck_payments_method', `"payment_method" IN ('VIETQR', 'PAYOS')`)
+@Check('ck_payments_provider', `"provider" IN ('CASSO', 'PAYOS')`)
+// Migration tạo hai index đầu với created_at DESC; TypeORM không mô tả được chiều sắp xếp.
 @Index('idx_payments_order_created', ['orderId', 'createdAt'])
 @Index('idx_payments_user_created', ['userId', 'createdAt'])
 @Index('idx_payments_status_expires', ['status', 'expiresAt'])
+@Index('idx_payments_reconcile', ['createdAt'], {
+  where: `"status" IN ('PENDING', 'EXPIRED')`,
+})
+@Index('uq_payments_provider_transaction', ['providerTransactionId'], {
+  unique: true,
+  where: '"provider_transaction_id" IS NOT NULL',
+})
+@Index('uq_payments_one_pending_order', ['orderId'], {
+  unique: true,
+  where: `"status" = 'PENDING'`,
+})
+@Index('uq_payments_one_success_order', ['orderId'], {
+  unique: true,
+  where: `"status" = 'SUCCESS'`,
+})
 export class PaymentEntity {
   @PrimaryColumn('uuid')
   id: string;
@@ -104,8 +129,9 @@ export class PaymentEntity {
   })
   providerReference: string | null;
 
+  /** Chỉ lưu lại để đối soát, code không đọc khóa bên trong. */
   @Column({ name: 'provider_metadata', type: 'jsonb', nullable: true })
-  providerMetadata: Record<string, unknown> | null;
+  providerMetadata: object | null;
 
   @Column({
     name: 'review_reason',

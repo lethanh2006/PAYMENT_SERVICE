@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 
-import type { RefundStatus } from '../refund.repository';
+import type { RefundStatus } from '../../../database/entities/refund-case.entity';
 
 export class RefundQueryDto {
   @IsOptional()

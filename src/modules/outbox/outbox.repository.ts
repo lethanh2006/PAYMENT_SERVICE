@@ -1,14 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, type QueryResult } from 'typeorm';
+import { DataSource } from 'typeorm';
+
+import { OutboxEventEntity } from '../../database/entities/outbox-event.entity';
 
 /** Sự kiện vừa nhận, đủ để publisher gửi và hẹn lại. */
 export interface ClaimedOutboxEvent {
   id: string;
-  aggregate_id: string;
-  event_type: string;
+  aggregateId: string;
+  eventType: string;
   payload: Record<string, unknown>;
-  request_id: string | null;
-  attempt_count: number;
+  requestId: string | null;
+  attemptCount: number;
 }
 
 /** Toàn bộ truy vấn bảng `outbox_events` của publisher. */
@@ -22,46 +24,34 @@ export class OutboxRepository {
    * `FOR UPDATE SKIP LOCKED` thành một câu lệnh.
    */
   async claimBatch(): Promise<ClaimedOutboxEvent[]> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    try {
-      const rawResult: unknown = await queryRunner.query(
-        `
-          WITH candidates AS (
-            SELECT id
-            FROM outbox_events
-            WHERE published_at IS NULL
-              AND failed_at IS NULL
-              AND next_attempt_at <= now()
-            ORDER BY created_at
-            FOR UPDATE SKIP LOCKED
-            LIMIT 20
-          )
-          UPDATE outbox_events AS event
+    const [rows] = await this.dataSource.query<[ClaimedOutboxEvent[], number]>(
+      `WITH candidates AS (
+         SELECT id FROM outbox_events
+          WHERE published_at IS NULL AND failed_at IS NULL AND next_attempt_at <= now()
+          ORDER BY created_at
+          FOR UPDATE SKIP LOCKED
+          LIMIT 20)
+       UPDATE outbox_events AS event
           SET attempt_count = event.attempt_count + 1,
               next_attempt_at = now() + interval '30 seconds'
-          FROM candidates
-          WHERE event.id = candidates.id
-          RETURNING event.id, event.aggregate_id, event.event_type,
-                    event.payload, event.request_id, event.attempt_count
-        `,
-        [],
-        true,
-      );
-      const result = rawResult as QueryResult<ClaimedOutboxEvent>;
-      return result.records;
-    } finally {
-      await queryRunner.release();
-    }
+         FROM candidates
+        WHERE event.id = candidates.id
+      RETURNING event.id, event.aggregate_id AS "aggregateId", event.event_type AS "eventType",
+                event.payload, event.request_id AS "requestId",
+                event.attempt_count AS "attemptCount"`,
+    );
+    return rows;
   }
 
   async markPublished(id: string): Promise<void> {
-    await this.dataSource.query(
-      `UPDATE outbox_events
-           SET published_at = now(), last_error = NULL
-           WHERE id = $1 AND published_at IS NULL AND failed_at IS NULL`,
-      [id],
-    );
+    await this.dataSource
+      .createQueryBuilder()
+      .update(OutboxEventEntity)
+      .set({ publishedAt: () => 'now()', lastError: null })
+      .where('id = :id', { id })
+      .andWhere('published_at IS NULL')
+      .andWhere('failed_at IS NULL')
+      .execute();
   }
 
   /** Ghi lỗi và hẹn gửi lại sau `delaySeconds`; `exhausted` thì đánh dấu thất bại hẳn. */
@@ -71,13 +61,18 @@ export class OutboxRepository {
     delaySeconds: number,
     exhausted: boolean,
   ): Promise<void> {
-    await this.dataSource.query(
-      `UPDATE outbox_events
-       SET last_error = $2,
-           next_attempt_at = now() + ($3 * interval '1 second'),
-           failed_at = CASE WHEN $4 THEN now() ELSE failed_at END
-       WHERE id = $1 AND published_at IS NULL AND failed_at IS NULL`,
-      [id, lastError, delaySeconds, exhausted],
-    );
+    await this.dataSource
+      .createQueryBuilder()
+      .update(OutboxEventEntity)
+      .set({
+        lastError,
+        nextAttemptAt: () => "now() + :delaySeconds * interval '1 second'",
+        ...(exhausted ? { failedAt: () => 'now()' } : {}),
+      })
+      .where('id = :id', { id })
+      .andWhere('published_at IS NULL')
+      .andWhere('failed_at IS NULL')
+      .setParameter('delaySeconds', delaySeconds)
+      .execute();
   }
 }

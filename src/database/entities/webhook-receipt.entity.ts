@@ -1,4 +1,15 @@
-import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryColumn,
+  Unique,
+} from 'typeorm';
+
+import { PaymentEntity } from './payment.entity';
 
 export enum WebhookProcessingStatus {
   RECEIVED = 'RECEIVED',
@@ -9,6 +20,11 @@ export enum WebhookProcessingStatus {
 }
 
 @Entity({ name: 'webhook_receipts' })
+@Check(
+  'ck_webhook_status',
+  `"status" IN ('RECEIVED', 'PROCESSED', 'DUPLICATE', 'REVIEW_REQUIRED', 'REJECTED')`,
+)
+@Unique('uq_webhook_provider_event', ['provider', 'providerEventId'])
 export class WebhookReceiptEntity {
   @PrimaryColumn('uuid')
   id: string;
@@ -21,6 +37,14 @@ export class WebhookReceiptEntity {
 
   @Column({ name: 'payment_id', type: 'uuid', nullable: true })
   paymentId: string | null;
+
+  /** Chỉ để khai báo khóa ngoại; code đọc và ghi qua `paymentId`. */
+  @ManyToOne(() => PaymentEntity, { onDelete: 'SET NULL' })
+  @JoinColumn({
+    name: 'payment_id',
+    foreignKeyConstraintName: 'fk_webhook_payment',
+  })
+  payment?: PaymentEntity;
 
   @Column({ name: 'payload_hash', type: 'char', length: 64 })
   payloadHash: string;

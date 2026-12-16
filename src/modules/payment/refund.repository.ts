@@ -2,10 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
-import { PaymentStatus } from '../../database/entities/payment.entity';
+import {
+  PaymentEntity,
+  PaymentStatus,
+} from '../../database/entities/payment.entity';
+import {
+  RefundCaseEntity,
+  type RefundSource,
+  type RefundStatus,
+} from '../../database/entities/refund-case.entity';
 
-export type RefundSource = 'PAYMENT_REVIEW' | 'ORDER_UNAPPLIED';
-export type RefundStatus = 'OPEN' | 'REFUNDED' | 'DISMISSED';
 export type RefundOutcome = Exclude<RefundStatus, 'OPEN'>;
 
 export interface RefundCase {
@@ -21,21 +27,6 @@ export interface RefundCase {
   resolutionNote: string | null;
   resolvedAt: Date | null;
   createdAt: Date;
-}
-
-interface RefundCaseRow {
-  id: string;
-  provider_event_id: string;
-  payment_id: string | null;
-  order_id: string | null;
-  amount: string;
-  reason: string;
-  source: RefundSource;
-  status: RefundStatus;
-  resolved_by: string | null;
-  resolution_note: string | null;
-  resolved_at: Date | null;
-  created_at: Date;
 }
 
 export interface NewRefundCase {
@@ -57,7 +48,9 @@ export type ResolveResult =
 
 /**
  * Mở hồ sơ trong transaction của bên gọi; giao dịch đã có hồ sơ thì bỏ qua, nên gọi lại (webhook
- * trùng, Canteen gửi lại) không sinh hồ sơ thứ hai. Trả `true` nếu vừa mở hồ sơ mới.
+ * trùng, Canteen gửi lại) không sinh hồ sơ thứ hai. Trả `true` nếu vừa mở hồ sơ mới. SQL thuần vì
+ * `ON CONFLICT (provider_event_id) DO NOTHING RETURNING` vừa chặn trùng vừa cho biết có chèn hay
+ * không trong cùng một câu lệnh.
  */
 export async function insertRefundCase(
   manager: EntityManager,
@@ -81,7 +74,24 @@ export async function insertRefundCase(
   return rows.length > 0;
 }
 
-/** Hàng hồ sơ hoàn tiền: mở từ sự kiện Canteen, liệt kê và chốt cho nhân viên. */
+function toRefundCase(refundCase: RefundCaseEntity): RefundCase {
+  return {
+    id: refundCase.id,
+    providerEventId: refundCase.providerEventId,
+    paymentId: refundCase.paymentId,
+    orderId: refundCase.orderId,
+    amount: refundCase.amount,
+    reason: refundCase.reason,
+    source: refundCase.source,
+    status: refundCase.status,
+    resolvedBy: refundCase.resolvedBy,
+    resolutionNote: refundCase.resolutionNote,
+    resolvedAt: refundCase.resolvedAt,
+    createdAt: refundCase.createdAt,
+  };
+}
+
+/** Toàn bộ truy vấn bảng `refund_cases`. */
 @Injectable()
 export class RefundRepository {
   constructor(private readonly dataSource: DataSource) {}
@@ -95,20 +105,10 @@ export class RefundRepository {
     reason: string,
   ): Promise<UnappliedOutcome> {
     return this.dataSource.transaction(async (manager) => {
-      const payments = await manager.query<
-        Array<{
-          id: string;
-          order_id: string;
-          amount: string;
-          status: PaymentStatus;
-          provider_transaction_id: string | null;
-        }>
-      >(
-        `SELECT id, order_id, amount, status, provider_transaction_id
-         FROM payments WHERE id = $1 FOR UPDATE`,
-        [paymentId],
-      );
-      const payment = payments[0];
+      const payment = await manager.getRepository(PaymentEntity).findOne({
+        where: { id: paymentId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!payment) {
         return 'UNKNOWN_PAYMENT';
       }
@@ -118,10 +118,10 @@ export class RefundRepository {
       }
       const opened = await insertRefundCase(manager, {
         providerEventId:
-          payment.provider_transaction_id ?? `payment:${payment.id}`,
+          payment.providerTransactionId ?? `payment:${payment.id}`,
         paymentId: payment.id,
-        orderId: payment.order_id,
-        amount: Number(payment.amount),
+        orderId: payment.orderId,
+        amount: payment.amount,
         reason,
         source: 'ORDER_UNAPPLIED',
       });
@@ -133,14 +133,14 @@ export class RefundRepository {
     status: RefundStatus | undefined,
     limit: number,
   ): Promise<RefundCase[]> {
-    const rows = await this.dataSource.query<RefundCaseRow[]>(
-      `SELECT * FROM refund_cases
-       WHERE ($1::varchar IS NULL OR status = $1)
-       ORDER BY created_at DESC
-       LIMIT $2`,
-      [status ?? null, limit],
-    );
-    return rows.map(toRefundCase);
+    const refundCases = await this.dataSource
+      .getRepository(RefundCaseEntity)
+      .find({
+        where: status ? { status } : {},
+        order: { createdAt: 'DESC' },
+        take: limit,
+      });
+    return refundCases.map(toRefundCase);
   }
 
   /**
@@ -155,56 +155,39 @@ export class RefundRepository {
     note: string | null,
   ): Promise<ResolveResult> {
     return this.dataSource.transaction(async (manager) => {
-      const [updated] = await manager.query<[RefundCaseRow[], number]>(
-        `UPDATE refund_cases
-         SET status = $2, resolved_by = $3, resolution_note = $4,
-             resolved_at = now(), updated_at = now()
-         WHERE id = $1 AND status = 'OPEN'
-         RETURNING *`,
-        [caseId, outcome, resolvedBy, note],
+      const refundCases = manager.getRepository(RefundCaseEntity);
+      const result = await refundCases.update(
+        { id: caseId, status: 'OPEN' },
+        {
+          status: outcome,
+          resolvedBy,
+          resolutionNote: note,
+          resolvedAt: () => 'now()',
+        },
       );
-      const row = updated[0];
-      if (!row) {
-        const existing = await manager.query<RefundCaseRow[]>(
-          'SELECT * FROM refund_cases WHERE id = $1',
-          [caseId],
-        );
-        return existing[0]
-          ? {
-              outcome: 'ALREADY_RESOLVED',
-              refundCase: toRefundCase(existing[0]),
-            }
-          : { outcome: 'NOT_FOUND' };
+      const refundCase = await refundCases.findOneBy({ id: caseId });
+      if (!refundCase) {
+        return { outcome: 'NOT_FOUND' };
+      }
+      if (!result.affected) {
+        return {
+          outcome: 'ALREADY_RESOLVED',
+          refundCase: toRefundCase(refundCase),
+        };
       }
       if (
         outcome === 'REFUNDED' &&
-        row.source === 'ORDER_UNAPPLIED' &&
-        row.payment_id
+        refundCase.source === 'ORDER_UNAPPLIED' &&
+        refundCase.paymentId
       ) {
-        await manager.query(
-          `UPDATE payments SET status = $2, updated_at = now()
-           WHERE id = $1 AND status = $3`,
-          [row.payment_id, PaymentStatus.REFUNDED, PaymentStatus.SUCCESS],
-        );
+        await manager
+          .getRepository(PaymentEntity)
+          .update(
+            { id: refundCase.paymentId, status: PaymentStatus.SUCCESS },
+            { status: PaymentStatus.REFUNDED },
+          );
       }
-      return { outcome: 'RESOLVED', refundCase: toRefundCase(row) };
+      return { outcome: 'RESOLVED', refundCase: toRefundCase(refundCase) };
     });
   }
-}
-
-function toRefundCase(row: RefundCaseRow): RefundCase {
-  return {
-    id: row.id,
-    providerEventId: row.provider_event_id,
-    paymentId: row.payment_id,
-    orderId: row.order_id,
-    amount: Number(row.amount),
-    reason: row.reason,
-    source: row.source,
-    status: row.status,
-    resolvedBy: row.resolved_by,
-    resolutionNote: row.resolution_note,
-    resolvedAt: row.resolved_at,
-    createdAt: row.created_at,
-  };
 }

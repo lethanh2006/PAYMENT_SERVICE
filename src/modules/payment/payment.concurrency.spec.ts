@@ -11,6 +11,7 @@ import {
   PaymentProvider,
   PaymentStatus,
 } from '../../database/entities/payment.entity';
+import { OutboxRepository } from '../outbox/outbox.repository';
 import {
   OrderPaymentClosedError,
   PaymentRepository,
@@ -358,6 +359,40 @@ describeWithDatabase(
       await expect(
         refunds.openForUnappliedPayment(payment.id, 'Đơn đã hủy'),
       ).resolves.toBe('NOT_SUCCESS');
+    });
+
+    it('hai publisher nhận outbox cùng lúc: mỗi sự kiện chỉ một bên nhận, gửi xong không nhận lại', async () => {
+      await dataSource.query(
+        'UPDATE outbox_events SET published_at = now() WHERE published_at IS NULL',
+      );
+      const { payment } = await payments.createOrReuse(
+        candidate(`order-${randomUUID()}`),
+      );
+      await payments.processPayosTransaction(transfer(payment, 'FT-OUTBOX'));
+      const outbox = new OutboxRepository(dataSource);
+
+      const batches = await Promise.all([
+        outbox.claimBatch(),
+        outbox.claimBatch(),
+      ]);
+      const claimed = batches.flat();
+
+      expect(claimed).toHaveLength(1);
+      expect(claimed[0]).toMatchObject({
+        aggregateId: payment.id,
+        eventType: 'payment.succeeded.v1',
+        attemptCount: 1,
+      });
+      await expect(outbox.claimBatch()).resolves.toEqual([]);
+
+      await outbox.markPublished(claimed[0].id);
+      await outbox.recordFailure(claimed[0].id, 'muộn', 1, true);
+      const event = await dataSource
+        .getRepository(OutboxEventEntity)
+        .findOneByOrFail({ id: claimed[0].id });
+      expect(event.publishedAt).not.toBeNull();
+      expect(event.failedAt).toBeNull();
+      expect(event.lastError).toBeNull();
     });
   },
 );

@@ -1,15 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import {
-  DataSource,
-  EntityManager,
-  LessThan,
-  MoreThan,
-  Not,
-  type QueryResult,
-} from 'typeorm';
+import { DataSource, EntityManager, LessThan, MoreThan, Not } from 'typeorm';
 
 import type { ReleaseReason } from '../../common/security/payment-request-context';
+import { OrderPaymentClosureEntity } from '../../database/entities/order-payment-closure.entity';
 import { OutboxEventEntity } from '../../database/entities/outbox-event.entity';
 import {
   PaymentEntity,
@@ -103,12 +97,15 @@ export class PaymentRepository {
         return { payment: pending, supersededLinkId: null };
       }
       if (pending) {
-        pending.status = PaymentStatus.EXPIRED;
-        await repository.save(pending);
+        await repository.update(
+          { id: pending.id },
+          { status: PaymentStatus.EXPIRED },
+        );
       }
 
+      await repository.insert(candidate);
       return {
-        payment: await repository.save(candidate),
+        payment: candidate,
         supersededLinkId: stillOpen ? pending.paymentLinkId : null,
       };
     });
@@ -130,20 +127,24 @@ export class PaymentRepository {
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
         orderId,
       ]);
-      await manager.query(
-        `INSERT INTO order_payment_closures (order_id, reason) VALUES ($1, $2)
-         ON CONFLICT (order_id) DO NOTHING`,
-        [orderId, reason],
-      );
-      const cancelled = await manager.query<
-        [Array<{ payment_link_id: string | null }>, number]
-      >(
-        `UPDATE payments SET status = $2, updated_at = now()
-         WHERE order_id = $1 AND status = $3
-         RETURNING payment_link_id`,
-        [orderId, PaymentStatus.CANCELLED, PaymentStatus.PENDING],
-      );
-      return cancelled[0]
+      await manager
+        .getRepository(OrderPaymentClosureEntity)
+        .createQueryBuilder()
+        .insert()
+        .values({ orderId, reason })
+        .orIgnore()
+        .execute();
+      // RETURNING trả đúng các link mà chính câu lệnh này vừa huỷ; đọc lại sau đó thì lẫn cả link
+      // đã huỷ từ trước.
+      const cancelled = await manager
+        .createQueryBuilder()
+        .update(PaymentEntity)
+        .set({ status: PaymentStatus.CANCELLED })
+        .where('order_id = :orderId', { orderId })
+        .andWhere('status = :pending', { pending: PaymentStatus.PENDING })
+        .returning(['payment_link_id'])
+        .execute();
+      return (cancelled.raw as Array<{ payment_link_id: string | null }>)
         .map((row) => row.payment_link_id)
         .filter((linkId): linkId is string => Boolean(linkId));
     });
@@ -153,11 +154,10 @@ export class PaymentRepository {
     manager: EntityManager,
     orderId: string,
   ): Promise<ReleaseReason | null> {
-    const rows = await manager.query<Array<{ reason: ReleaseReason }>>(
-      'SELECT reason FROM order_payment_closures WHERE order_id = $1',
-      [orderId],
-    );
-    return rows[0]?.reason ?? null;
+    const closure = await manager
+      .getRepository(OrderPaymentClosureEntity)
+      .findOne({ select: { reason: true }, where: { orderId } });
+    return closure?.reason ?? null;
   }
 
   /**
@@ -275,26 +275,17 @@ export class PaymentRepository {
   ): Promise<WebhookProcessingResult> {
     return this.dataSource.transaction(async (manager) => {
       const receiptId = randomUUID();
-      const queryRunner = manager.queryRunner;
-      if (!queryRunner) {
-        throw new Error('Transaction PostgreSQL không có QueryRunner');
-      }
-      const rawInsertResult: unknown = await queryRunner.query(
-        `
-          INSERT INTO webhook_receipts (
-            id, provider, provider_event_id, payload_hash,
-            signature_timestamp, status
-          )
-          VALUES ($1, 'PAYOS', $2, $3, NULL, 'RECEIVED')
-          ON CONFLICT (provider, provider_event_id) DO NOTHING
-          RETURNING id
-        `,
+      // SQL thuần vì `ON CONFLICT ... DO NOTHING RETURNING` vừa chặn webhook trùng vừa cho biết
+      // có chèn hay không trong cùng một câu lệnh.
+      const inserted = await manager.query<Array<{ id: string }>>(
+        `INSERT INTO webhook_receipts (id, provider, provider_event_id, payload_hash, status)
+         VALUES ($1, 'PAYOS', $2, $3, 'RECEIVED')
+         ON CONFLICT (provider, provider_event_id) DO NOTHING
+         RETURNING id`,
         [receiptId, input.providerEventId, input.payloadHash],
-        true,
       );
-      const insertResult = rawInsertResult as QueryResult<{ id: string }>;
 
-      if ((insertResult.affected ?? 0) === 0) {
+      if (inserted.length === 0) {
         const existing = await manager
           .getRepository(WebhookReceiptEntity)
           .findOne({
@@ -383,7 +374,17 @@ export class PaymentRepository {
       payment.providerMetadata = input.metadata;
       payment.reviewReason = null;
       payment.paidAt = paidAt;
-      await manager.save(payment);
+      await manager.getRepository(PaymentEntity).update(
+        { id: payment.id },
+        {
+          status: payment.status,
+          providerTransactionId: payment.providerTransactionId,
+          providerReference: payment.providerReference,
+          providerMetadata: payment.providerMetadata,
+          reviewReason: null,
+          paidAt,
+        },
+      );
 
       const eventId = randomUUID();
       const occurredAt = new Date();
@@ -415,7 +416,7 @@ export class PaymentRepository {
           },
         },
       });
-      await manager.save(outbox);
+      await manager.getRepository(OutboxEventEntity).insert(outbox);
       await this.finishReceipt(
         manager,
         receiptId,

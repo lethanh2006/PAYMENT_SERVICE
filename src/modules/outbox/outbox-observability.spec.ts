@@ -1,37 +1,31 @@
 import type { ConfigService } from '@nestjs/config';
-import type { DataSource } from 'typeorm';
 
 import { appLogger } from '../../common/logging/logger';
 import type { RabbitMQService } from '../rabbitmq/rabbitmq.service';
 import { OutboxPublisher } from './outbox.publisher';
-import { OutboxRepository } from './outbox.repository';
+import type { ClaimedOutboxEvent, OutboxRepository } from './outbox.repository';
+
+function fakeOutbox(event: ClaimedOutboxEvent) {
+  return {
+    claimBatch: jest.fn().mockResolvedValue([event]),
+    markPublished: jest.fn().mockResolvedValue(undefined),
+    recordFailure: jest.fn().mockResolvedValue(undefined),
+  };
+}
 
 describe('OutboxPublisher logging', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('giữ request ID và chỉ ghi detailed error khi hết retry', async () => {
-    const event = {
+    const event: ClaimedOutboxEvent = {
       id: '5ad62f76-3ca1-46cb-ab36-9696b40e50d1',
-      aggregate_id: '4ca949f2-005b-4a1a-9168-6519f0a19777',
-      event_type: 'payment.succeeded.v1',
+      aggregateId: '4ca949f2-005b-4a1a-9168-6519f0a19777',
+      eventType: 'payment.succeeded.v1',
       payload: { eventType: 'payment.succeeded.v1' },
-      request_id: 'req-outbox',
-      attempt_count: 1,
+      requestId: 'req-outbox',
+      attemptCount: 1,
     };
-    const claimQuery = jest.fn((sql: string) => {
-      void sql;
-      return Promise.resolve({ records: [event] });
-    });
-    const queryRunner = {
-      connect: jest.fn().mockResolvedValue(undefined),
-      query: claimQuery,
-      release: jest.fn().mockResolvedValue(undefined),
-    };
-    const updateQuery = jest.fn().mockResolvedValue(undefined);
-    const dataSource = {
-      createQueryRunner: jest.fn().mockReturnValue(queryRunner),
-      query: updateQuery,
-    } as unknown as DataSource;
+    const outbox = fakeOutbox(event);
     const publish = jest
       .fn()
       .mockRejectedValue(new Error('broker unavailable'));
@@ -46,28 +40,27 @@ describe('OutboxPublisher logging', () => {
     } as unknown as ConfigService;
     const errorSpy = jest.spyOn(appLogger, 'error').mockImplementation();
     const publisher = new OutboxPublisher(
-      new OutboxRepository(dataSource),
+      outbox as unknown as OutboxRepository,
       rabbitMQ,
       config,
     );
 
     await publisher.flush();
 
-    const claimSql = claimQuery.mock.calls[0][0];
-    expect(claimSql).toContain('failed_at IS NULL');
-    expect(claimSql).toContain('event.request_id');
     expect(publish).toHaveBeenCalledWith(
       'canteen.payment.succeeded.v1',
       event.payload,
       {
         messageId: event.id,
-        correlationId: event.aggregate_id,
-        requestId: event.request_id,
+        correlationId: event.aggregateId,
+        requestId: event.requestId,
       },
     );
-    expect(updateQuery).toHaveBeenCalledWith(
-      expect.stringContaining('failed_at = CASE WHEN $4'),
-      expect.arrayContaining([event.id, 'broker unavailable', true]),
+    expect(outbox.recordFailure).toHaveBeenCalledWith(
+      event.id,
+      'broker unavailable',
+      2,
+      true,
     );
     expect(errorSpy).toHaveBeenCalledTimes(1);
     expect(errorSpy.mock.calls[0][0]).toMatchObject({
@@ -77,24 +70,15 @@ describe('OutboxPublisher logging', () => {
   });
 
   it('mặc định retry vô hạn và không đánh dấu failed_at', async () => {
-    const event = {
+    const event: ClaimedOutboxEvent = {
       id: '5ad62f76-3ca1-46cb-ab36-9696b40e50d1',
-      aggregate_id: '4ca949f2-005b-4a1a-9168-6519f0a19777',
-      event_type: 'payment.succeeded.v1',
+      aggregateId: '4ca949f2-005b-4a1a-9168-6519f0a19777',
+      eventType: 'payment.succeeded.v1',
       payload: { eventType: 'payment.succeeded.v1' },
-      request_id: null,
-      attempt_count: 99,
+      requestId: null,
+      attemptCount: 99,
     };
-    const queryRunner = {
-      connect: jest.fn().mockResolvedValue(undefined),
-      query: jest.fn().mockResolvedValue({ records: [event] }),
-      release: jest.fn().mockResolvedValue(undefined),
-    };
-    const updateQuery = jest.fn().mockResolvedValue(undefined);
-    const dataSource = {
-      createQueryRunner: jest.fn().mockReturnValue(queryRunner),
-      query: updateQuery,
-    } as unknown as DataSource;
+    const outbox = fakeOutbox(event);
     const rabbitMQ = {
       isReady: jest.fn().mockReturnValue(true),
       publish: jest.fn().mockRejectedValue(new Error('broker unavailable')),
@@ -104,16 +88,18 @@ describe('OutboxPublisher logging', () => {
     } as unknown as ConfigService;
     const warnSpy = jest.spyOn(appLogger, 'warn').mockImplementation();
     const publisher = new OutboxPublisher(
-      new OutboxRepository(dataSource),
+      outbox as unknown as OutboxRepository,
       rabbitMQ,
       config,
     );
 
     await publisher.flush();
 
-    expect(updateQuery).toHaveBeenCalledWith(
-      expect.stringContaining('failed_at = CASE WHEN $4'),
-      expect.arrayContaining([event.id, 'broker unavailable', false]),
+    expect(outbox.recordFailure).toHaveBeenCalledWith(
+      event.id,
+      'broker unavailable',
+      256,
+      false,
     );
     expect(warnSpy).toHaveBeenCalledTimes(1);
   });

@@ -85,15 +85,15 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     const queueName = 'canteen.payment.succeeded.v1';
     await runWithLogContext(
       {
-        request_id: event.request_id ?? undefined,
+        request_id: event.requestId ?? undefined,
         'messaging.message.id': event.id,
       },
       async () => {
         try {
           await this.rabbitMQService.publish(queueName, event.payload, {
             messageId: event.id,
-            correlationId: event.aggregate_id,
-            requestId: event.request_id,
+            correlationId: event.aggregateId,
+            requestId: event.requestId,
           });
           await this.outbox.markPublished(event.id);
         } catch (error: unknown) {
@@ -108,8 +108,8 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     error: unknown,
   ): Promise<void> {
     const exhausted =
-      this.maxAttempts > 0 && event.attempt_count >= this.maxAttempts;
-    const delaySeconds = Math.min(300, 2 ** Math.min(event.attempt_count, 8));
+      this.maxAttempts > 0 && event.attemptCount >= this.maxAttempts;
+    const delaySeconds = Math.min(300, 2 ** Math.min(event.attemptCount, 8));
     await this.outbox.recordFailure(
       event.id,
       sanitizeText(toMessage(error)).slice(0, 500),
@@ -121,7 +121,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
       'messaging.system': 'rabbitmq',
       'messaging.destination.name': 'canteen.payment.succeeded.v1',
       'messaging.message.id': event.id,
-      'messaging.retry.count': event.attempt_count,
+      'messaging.retry.count': event.attemptCount,
       ...(this.maxAttempts > 0
         ? { 'messaging.retry.max': this.maxAttempts }
         : {}),
