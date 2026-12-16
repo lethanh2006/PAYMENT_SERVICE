@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager, LessThan, MoreThan, Not } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  In,
+  LessThan,
+  MoreThan,
+  Not,
+} from 'typeorm';
 
 import type { ReleaseReason } from '../../common/security/payment-request-context';
 import { OrderPaymentClosureEntity } from '../../database/entities/order-payment-closure.entity';
@@ -67,15 +74,11 @@ export class PaymentRepository {
       const repository = manager.getRepository(PaymentEntity);
       // Khoá dòng PENDING trước khi đọc SUCCESS: webhook ghi SUCCESS cũng khoá dòng này, nên hai
       // bên chạy lần lượt. Đọc không khoá rồi ghi EXPIRED có thể đè lên SUCCESS webhook vừa commit.
-      const pending = await repository
-        .createQueryBuilder('payment')
-        .setLock('pessimistic_write')
-        .where('payment.order_id = :orderId', { orderId: candidate.orderId })
-        .andWhere('payment.status = :status', {
-          status: PaymentStatus.PENDING,
-        })
-        .orderBy('payment.created_at', 'DESC')
-        .getOne();
+      const pending = await repository.findOne({
+        where: { orderId: candidate.orderId, status: PaymentStatus.PENDING },
+        order: { createdAt: 'DESC' },
+        lock: { mode: 'pessimistic_write' },
+      });
       const successful = await repository.findOne({
         where: {
           orderId: candidate.orderId,
@@ -206,19 +209,17 @@ export class PaymentRepository {
     providerStatus: string,
     finalStatus: PaymentStatus.CANCELLED | PaymentStatus.EXPIRED | null,
   ): Promise<void> {
-    await this.dataSource
-      .createQueryBuilder()
-      .update(PaymentEntity)
-      .set({
+    await this.dataSource.getRepository(PaymentEntity).update(
+      {
+        id: paymentId,
+        status: In([PaymentStatus.PENDING, PaymentStatus.EXPIRED]),
+      },
+      {
         providerStatus,
         reconciledAt: () => 'now()',
         ...(finalStatus ? { status: finalStatus } : {}),
-      })
-      .where('id = :paymentId', { paymentId })
-      .andWhere('status IN (:...statuses)', {
-        statuses: [PaymentStatus.PENDING, PaymentStatus.EXPIRED],
-      })
-      .execute();
+      },
+    );
   }
 
   /** Payment đã trả, hoặc link còn hạn, để không tạo thêm link PayOS cho cùng một đơn. */
@@ -305,14 +306,10 @@ export class PaymentRepository {
         };
       }
 
-      const payment = await manager
-        .getRepository(PaymentEntity)
-        .createQueryBuilder('payment')
-        .setLock('pessimistic_write')
-        .where('payment.payment_code = :paymentCode', {
-          paymentCode: input.paymentCode,
-        })
-        .getOne();
+      const payment = await manager.getRepository(PaymentEntity).findOne({
+        where: { paymentCode: input.paymentCode },
+        lock: { mode: 'pessimistic_write' },
+      });
 
       if (!payment) {
         await this.finishReceipt(

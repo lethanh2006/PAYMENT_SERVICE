@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 
 import { OutboxEventEntity } from '../../database/entities/outbox-event.entity';
 
@@ -45,13 +45,11 @@ export class OutboxRepository {
 
   async markPublished(id: string): Promise<void> {
     await this.dataSource
-      .createQueryBuilder()
-      .update(OutboxEventEntity)
-      .set({ publishedAt: () => 'now()', lastError: null })
-      .where('id = :id', { id })
-      .andWhere('published_at IS NULL')
-      .andWhere('failed_at IS NULL')
-      .execute();
+      .getRepository(OutboxEventEntity)
+      .update(
+        { id, publishedAt: IsNull(), failedAt: IsNull() },
+        { publishedAt: () => 'now()', lastError: null },
+      );
   }
 
   /** Ghi lỗi và hẹn gửi lại sau `delaySeconds`; `exhausted` thì đánh dấu thất bại hẳn. */
