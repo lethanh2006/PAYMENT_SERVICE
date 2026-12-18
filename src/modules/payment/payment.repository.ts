@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
+  And,
   DataSource,
   EntityManager,
   In,
+  IsNull,
   LessThan,
   MoreThan,
   Not,
+  Or,
 } from 'typeorm';
 
 import type { ReleaseReason } from '../../common/security/payment-request-context';
@@ -173,31 +176,23 @@ export class PaymentRepository {
     checkedBefore: Date;
     limit: number;
   }): Promise<PaymentEntity[]> {
-    return this.dataSource
-      .getRepository(PaymentEntity)
-      .createQueryBuilder('payment')
-      .where('payment.status IN (:...statuses)', {
-        statuses: [PaymentStatus.PENDING, PaymentStatus.EXPIRED],
-      })
-      .andWhere('payment.payment_link_id IS NOT NULL')
-      .andWhere('payment.created_at < :createdBefore', {
-        createdBefore: input.createdBefore,
-      })
-      .andWhere('payment.created_at > :createdAfter', {
-        createdAfter: input.createdAfter,
-      })
-      .andWhere(
-        '(payment.provider_status IS NULL OR payment.provider_status IN (:...openStatuses))',
-        { openStatuses: OPEN_PROVIDER_STATUSES },
-      )
-      .andWhere(
-        '(payment.reconciled_at IS NULL OR payment.reconciled_at < :checkedBefore)',
-        { checkedBefore: input.checkedBefore },
-      )
-      .orderBy('payment.reconciled_at', 'ASC', 'NULLS FIRST')
-      .addOrderBy('payment.created_at', 'ASC')
-      .limit(input.limit)
-      .getMany();
+    return this.dataSource.getRepository(PaymentEntity).find({
+      where: {
+        status: In([PaymentStatus.PENDING, PaymentStatus.EXPIRED]),
+        paymentLinkId: Not(IsNull()),
+        createdAt: And(
+          LessThan(input.createdBefore),
+          MoreThan(input.createdAfter),
+        ),
+        providerStatus: Or(IsNull(), In(OPEN_PROVIDER_STATUSES)),
+        reconciledAt: Or(IsNull(), LessThan(input.checkedBefore)),
+      },
+      order: {
+        reconciledAt: { direction: 'ASC', nulls: 'FIRST' },
+        createdAt: 'ASC',
+      },
+      take: input.limit,
+    });
   }
 
   /**
