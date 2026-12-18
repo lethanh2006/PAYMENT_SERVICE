@@ -1,10 +1,6 @@
-import {
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
+import { AppException } from '../../common/errors/app.exception';
 import type { AuthenticatedUser } from '../../common/interfaces/request-context.interface';
 import { appLogger } from '../../common/logging/logger';
 import { userIdOf } from '../../common/utils/user.util';
@@ -62,12 +58,12 @@ export class RefundService {
       dto.note?.trim() || null,
     );
     if (result.outcome === 'NOT_FOUND') {
-      throw new NotFoundException('Không tìm thấy hồ sơ hoàn tiền');
+      throw new AppException('REFUND_CASE_NOT_FOUND');
     }
     if (result.outcome === 'ALREADY_RESOLVED') {
-      throw new ConflictException(
-        `Hồ sơ đã được chốt ${result.refundCase.status} trước đó`,
-      );
+      throw new AppException('REFUND_ALREADY_RESOLVED', {
+        status: result.refundCase.status,
+      });
     }
     appLogger.info(
       {
@@ -121,9 +117,7 @@ export class RefundService {
   private assertStaff(user: AuthenticatedUser | undefined): string {
     const userId = userIdOf(user);
     if (!userId || !STAFF_ROLES.has(user?.role?.toLowerCase() ?? '')) {
-      throw new ForbiddenException(
-        'Chỉ admin, quản lý hoặc thu ngân được xử lý hoàn tiền',
-      );
+      throw new AppException('REFUND_FORBIDDEN');
     }
     return userId;
   }

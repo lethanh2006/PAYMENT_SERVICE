@@ -1,4 +1,3 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import {
@@ -175,9 +174,9 @@ describe('PaymentService với PayOS', () => {
     const { service, payments, payosClient } = setup();
     payments.findClosure.mockResolvedValue('ORDER_CANCELLED');
 
-    await expect(service.createQr(dto, owner)).rejects.toBeInstanceOf(
-      ConflictException,
-    );
+    await expect(service.createQr(dto, owner)).rejects.toMatchObject({
+      code: 'ORDER_PAYMENT_CLOSED',
+    });
     expect(payosClient.createPaymentLink).not.toHaveBeenCalled();
   });
 
@@ -187,9 +186,9 @@ describe('PaymentService với PayOS', () => {
       new OrderPaymentClosedError('PAID_IN_CASH'),
     );
 
-    await expect(service.createQr(dto, owner)).rejects.toBeInstanceOf(
-      ConflictException,
-    );
+    await expect(service.createQr(dto, owner)).rejects.toMatchObject({
+      code: 'ORDER_PAYMENT_CLOSED',
+    });
     await new Promise((resolve) => setImmediate(resolve));
     expect(payosClient.cancelPaymentLink).toHaveBeenCalledWith(
       'link-1',
@@ -234,7 +233,7 @@ describe('PaymentService với PayOS', () => {
 
     await expect(
       service.releaseOrderLinks('../../x', 'ORDER_CANCELLED'),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'ORDER_ID_INVALID' });
     expect(payments.closeOrder).not.toHaveBeenCalled();
   });
 
@@ -244,7 +243,7 @@ describe('PaymentService với PayOS', () => {
 
     await expect(
       service.handlePayosWebhook({ data: {} }, 'req'),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'PAYOS_SIGNATURE_INVALID' });
     expect(payments.processPayosTransaction).not.toHaveBeenCalled();
   });
 

@@ -1,14 +1,9 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { logException } from '@nrapp/observability';
 
+import { AppException } from '../../common/errors/app.exception';
 import type { AuthenticatedUser } from '../../common/interfaces/request-context.interface';
 import type { ReleaseReason } from '../../common/security/payment-request-context';
 import { appLogger } from '../../common/logging/logger';
@@ -33,7 +28,6 @@ const MAX_DESCRIPTION_LENGTH = 9;
 // PayOS gửi thời gian giao dịch theo giờ Việt Nam, không kèm múi giờ.
 const PAYOS_TIMEZONE_OFFSET = '+07:00';
 
-const ORDER_CLOSED_MESSAGE = 'Đơn hàng không còn nhận thanh toán online';
 const CLOSE_REASON_TEXT: Record<ReleaseReason, string> = {
   ORDER_CANCELLED: 'Đơn hàng đã huỷ',
   PAID_IN_CASH: 'Đơn hàng đã thanh toán tiền mặt',
@@ -102,7 +96,7 @@ export class PaymentService {
     this.assertCanCreateForOrder(dto.orderUserId, user);
     // Kiểm sớm để khỏi tạo link PayOS vô ích; createOrReuse kiểm lại dưới khoá mới là chốt chặn thật.
     if (await this.payments.findClosure(dto.orderId)) {
-      throw new ConflictException(ORDER_CLOSED_MESSAGE);
+      throw new AppException('ORDER_PAYMENT_CLOSED');
     }
     const active = await this.payments.findActiveForOrder(dto.orderId);
     if (
@@ -160,7 +154,7 @@ export class PaymentService {
           link.paymentLinkId,
           CLOSE_REASON_TEXT[error.reason],
         );
-        throw new ConflictException(ORDER_CLOSED_MESSAGE);
+        throw new AppException('ORDER_PAYMENT_CLOSED');
       }
       throw error;
     }
@@ -189,7 +183,7 @@ export class PaymentService {
     reason: ReleaseReason,
   ): Promise<{ cancelledLinks: number }> {
     if (!/^[a-f0-9]{24}$/i.test(orderId)) {
-      throw new BadRequestException('orderId không hợp lệ');
+      throw new AppException('ORDER_ID_INVALID');
     }
     const linkIds = await this.payments.closeOrder(orderId, reason);
     await Promise.all(
@@ -206,7 +200,7 @@ export class PaymentService {
   ): Promise<PaymentResponse> {
     const payment = await this.payments.findById(paymentId);
     if (!payment) {
-      throw new NotFoundException('Không tìm thấy giao dịch thanh toán');
+      throw new AppException('PAYMENT_NOT_FOUND');
     }
     this.assertCanRead(payment, user);
     return this.toResponse(payment);
@@ -218,7 +212,7 @@ export class PaymentService {
   ): Promise<PaymentResponse> {
     const payment = await this.payments.findLatestByOrder(orderId);
     if (!payment) {
-      throw new NotFoundException('Đơn hàng chưa có giao dịch thanh toán');
+      throw new AppException('ORDER_PAYMENT_NOT_FOUND');
     }
     this.assertCanRead(payment, user);
     return this.toResponse(payment);
@@ -239,7 +233,7 @@ export class PaymentService {
   ): Promise<WebhookProcessingResult> {
     const data = this.payosClient.verifyWebhook(payload);
     if (!data) {
-      throw new BadRequestException('Chữ ký PayOS không hợp lệ');
+      throw new AppException('PAYOS_SIGNATURE_INVALID');
     }
     const succeeded =
       (payload as Record<string, unknown>).code === '00' && data.code === '00';
@@ -270,10 +264,10 @@ export class PaymentService {
   ): Promise<WebhookProcessingResult> {
     const { orderCode, amount } = transaction;
     if (!Number.isSafeInteger(orderCode) || (orderCode as number) <= 0) {
-      throw new BadRequestException('orderCode PayOS không hợp lệ');
+      throw new AppException('PAYOS_ORDER_CODE_INVALID');
     }
     if (!Number.isSafeInteger(amount) || (amount as number) <= 0) {
-      throw new BadRequestException('Số tiền PayOS không hợp lệ');
+      throw new AppException('PAYOS_AMOUNT_INVALID');
     }
     const reference = text(transaction.reference, 160);
     const paymentLinkId = text(transaction.paymentLinkId, 64);
@@ -356,7 +350,7 @@ export class PaymentService {
   private requireUserId(user: AuthenticatedUser | undefined): string {
     const userId = userIdOf(user);
     if (!userId) {
-      throw new ForbiddenException('Không xác định được người dùng thanh toán');
+      throw new AppException('PAYMENT_USER_UNKNOWN');
     }
     return userId;
   }
@@ -371,9 +365,7 @@ export class PaymentService {
       actorUserId !== orderUserId &&
       !elevatedRoles.has(user?.role?.toLowerCase() ?? '')
     ) {
-      throw new ForbiddenException(
-        'Bạn không có quyền tạo thanh toán cho đơn hàng này',
-      );
+      throw new AppException('PAYMENT_CREATE_FORBIDDEN');
     }
   }
 
@@ -387,7 +379,7 @@ export class PaymentService {
       payment.userId !== userId &&
       !elevatedRoles.has(user?.role?.toLowerCase() ?? '')
     ) {
-      throw new ForbiddenException('Bạn không có quyền xem thanh toán này');
+      throw new AppException('PAYMENT_READ_FORBIDDEN');
     }
   }
 

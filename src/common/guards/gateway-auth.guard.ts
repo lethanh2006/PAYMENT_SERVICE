@@ -1,10 +1,6 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 
+import { AppException } from '../errors/app.exception';
 import type {
   AuthenticatedRequest,
   AuthenticatedUser,
@@ -29,7 +25,7 @@ export class GatewayAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const payload = request.header('x-user-payload');
     if (!payload) {
-      throw new UnauthorizedException('Thiếu thông tin định danh người dùng');
+      throw new AppException('AUTH_REQUIRED');
     }
 
     this.signatureService.assertTrusted({
@@ -50,7 +46,7 @@ export class GatewayAuthGuard implements CanActivate {
       request.user = parsed;
       return true;
     } catch {
-      throw new UnauthorizedException('Thông tin định danh không hợp lệ');
+      throw new AppException('AUTH_PAYLOAD_INVALID');
     }
   }
 

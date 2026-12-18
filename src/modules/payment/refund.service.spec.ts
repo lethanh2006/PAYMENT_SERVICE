@@ -1,9 +1,3 @@
-import {
-  ConflictException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
-
 import { UnprocessableMessage } from '../rabbitmq/rabbitmq.service';
 import type { RefundCase } from './refund.repository';
 import { RefundService } from './refund.service';
@@ -50,12 +44,12 @@ describe('RefundService', () => {
   it('chỉ nhân viên (admin, manager, cashier) được xem và chốt hồ sơ', async () => {
     const { service, refunds } = setup();
 
-    await expect(service.list({ limit: 50 }, customer)).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
+    await expect(service.list({ limit: 50 }, customer)).rejects.toMatchObject({
+      code: 'REFUND_FORBIDDEN',
+    });
     await expect(
       service.resolve(CASE_ID, { outcome: 'REFUNDED' }, customer),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toMatchObject({ code: 'REFUND_FORBIDDEN' });
     expect(refunds.resolve).not.toHaveBeenCalled();
 
     await expect(service.list({ limit: 50 }, cashier)).resolves.toHaveLength(1);
@@ -87,12 +81,12 @@ describe('RefundService', () => {
     });
     await expect(
       service.resolve(CASE_ID, { outcome: 'DISMISSED' }, cashier),
-    ).rejects.toBeInstanceOf(ConflictException);
+    ).rejects.toMatchObject({ code: 'REFUND_ALREADY_RESOLVED' });
 
     refunds.resolve.mockResolvedValueOnce({ outcome: 'NOT_FOUND' });
     await expect(
       service.resolve(CASE_ID, { outcome: 'DISMISSED' }, cashier),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    ).rejects.toMatchObject({ code: 'REFUND_CASE_NOT_FOUND' });
   });
 
   it('mở hồ sơ từ sự kiện Canteen theo mã payment và lý do', async () => {
