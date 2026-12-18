@@ -10,13 +10,13 @@ Cùng phong cách với [docs/DEVOPS.md](../docs/DEVOPS.md). Mỗi công nghệ 
 
 > **Hiện trạng (2026-11-09)**
 >
-> - Luồng PayOS chạy được ở máy dev và trong cụm Kubernetes thử nghiệm (`backend/k8s`). Web người
->   dùng đã có nút "Thanh toán online" (`nrapp-user-web`, trang Căn tin).
+> - Luồng PayOS chạy được ở máy dev. Web người dùng đã có nút "Thanh toán online"
+>   (`nrapp-user-web`, trang Căn tin).
 > - Ngày 2026-11-09 bổ sung: sửa một lỗi **lost update** (mục 5, tình huống 6), thêm **đối soát chủ
 >   động** với PayOS (mục 7), huỷ link cũ khi bị thay, và bộ **test tranh chấp trên PostgreSQL thật**
 >   (mục 8).
 > - Bổ sung tiếp cùng ngày: đơn **bị huỷ** hoặc **đã thu tiền mặt** thì đóng thanh toán online và
->   khoá link QR còn mở (mục 5, tình huống 10, 12, 13), kiểm thử đầu-cuối trong cụm Kubernetes.
+>   khoá link QR còn mở (mục 5, tình huống 10, 12, 13), kiểm thử đầu-cuối qua Gateway (mục 8.3).
 > - 2026-11-11: **hoàn tiền thành quy trình có trạng thái** (bước bù của saga): mỗi khoản tiền vào cần
 >   trả lại thành đúng một hồ sơ, Canteen tự báo ngược qua RabbitMQ, admin chốt ở tab "Hoàn tiền" của web
 >   admin, mỗi hồ sơ chỉ chốt được một lần (mục 9).
@@ -55,8 +55,8 @@ Những gì hệ thống **đảm bảo**, cơ chế, và bằng chứng:
 | Sự kiện "đơn đã trả" **không mất** khi RabbitMQ hay canteen đang hỏng | Outbox ghi cùng transaction, gửi lại với backoff, RabbitMQ xác nhận từng message, queue bền | Thiết kế; xem mục 6 |
 | **Không ai sửa được số tiền**, kể cả client | Gateway tự đọc tổng tiền từ canteen; số tiền nằm trong chữ ký HMAC nội bộ | `gateway/.../payment.service.ts`, `payment-request-context.ts` |
 | **Webhook giả** bị từ chối | HMAC-SHA256 với checksum key của PayOS, so sánh thời gian hằng | `payos-signature.ts` và spec |
-| Đơn **đã huỷ** hoặc **đã thu tiền mặt** không còn nhận tiền qua mã QR cũ, kể cả khi đang có request tạo QR chạy song song | Gateway báo payment sau khi canteen chấp nhận; payment ghi dấu "đơn đã đóng" và huỷ link còn mở dưới cùng khoá với việc tạo link | Test 25 vòng huỷ đơn song song tạo link: **đỏ** khi bỏ dấu đóng, xanh khi có; kiểm thử đầu-cuối trong cụm |
-| Mỗi khoản tiền phải trả lại thành **đúng một hồ sơ hoàn tiền**, và mỗi hồ sơ **chỉ chốt được một lần** dù nhiều nhân viên bấm cùng lúc | Khoá duy nhất theo mã giao dịch; Canteen báo ngược qua RabbitMQ (saga); chốt bằng `UPDATE ... WHERE status = 'OPEN'` | Test 10 nhân viên chốt cùng lúc → 1 thành công: **đỏ** khi bỏ điều kiện (cả 10 "thành công"); kiểm thử đầu-cuối trong cụm |
+| Đơn **đã huỷ** hoặc **đã thu tiền mặt** không còn nhận tiền qua mã QR cũ, kể cả khi đang có request tạo QR chạy song song | Gateway báo payment sau khi canteen chấp nhận; payment ghi dấu "đơn đã đóng" và huỷ link còn mở dưới cùng khoá với việc tạo link | Test 25 vòng huỷ đơn song song tạo link: **đỏ** khi bỏ dấu đóng, xanh khi có; kiểm thử đầu-cuối (mục 8.3) |
+| Mỗi khoản tiền phải trả lại thành **đúng một hồ sơ hoàn tiền**, và mỗi hồ sơ **chỉ chốt được một lần** dù nhiều nhân viên bấm cùng lúc | Khoá duy nhất theo mã giao dịch; Canteen báo ngược qua RabbitMQ (saga); chốt bằng `UPDATE ... WHERE status = 'OPEN'` | Test 10 nhân viên chốt cùng lúc → 1 thành công: **đỏ** khi bỏ điều kiện (cả 10 "thành công"); kiểm thử đầu-cuối (mục 8.3) |
 | Tiền về **sai chỗ** (đơn đã huỷ, đã trả, lệch tiền, trả hai lần) không bị áp bừa vào đơn | Kiểm tra trạng thái trong transaction; chuyển sang hàng chờ đối soát tay để hoàn tiền | Test "hai người cùng chuyển tiền vào một link" |
 
 ---
@@ -240,7 +240,7 @@ Mọi thay đổi trạng thái đều có **điều kiện bảo vệ** trong c
 | --- | --- |
 | Khái niệm | Cơ sở dữ liệu quan hệ: bảng, ràng buộc, transaction ACID, khóa dòng |
 | Vì sao chọn | Tiền cần: transaction nhiều bảng (payment + biên nhận + outbox), ràng buộc duy nhất có điều kiện, khóa dòng, khóa advisory. MongoDB có transaction nhưng không có unique index có điều kiện kiểu `WHERE status = 'SUCCESS'` gọn như vậy, không có `SKIP LOCKED`, và cần replica set |
-| Áp dụng ở đâu | Database riêng `payment-postgres` (Compose) / StatefulSet `payment-postgres` (Kubernetes) |
+| Áp dụng ở đâu | Database riêng `payment-postgres` (Compose) |
 | Tối ưu được gì | Tính đúng: database tự chặn trạng thái sai kể cả khi code lỗi |
 | Tác dụng, cái giá | Thêm một container PostgreSQL (~50 MB RAM); phải viết migration cho mọi thay đổi schema |
 
@@ -251,7 +251,7 @@ Mọi thay đổi trạng thái đều có **điều kiện bảo vệ** trong c
 | Khái niệm | Mỗi thay đổi schema là một file có `up` (áp dụng) và `down` (gỡ), chạy theo thứ tự, ghi lại đã chạy tới đâu |
 | Vì sao chọn | Schema tiền phải đổi có kiểm soát, xem lại được, quay lui được; không dùng `synchronize` (tự đổi schema theo code) vì có thể xóa cột chứa dữ liệu |
 | Áp dụng ở đâu | `src/database/migrations/`; tự chạy khi service khởi động (`PAYMENT_DB_RUN_MIGRATIONS=true`), trong một transaction duy nhất (`migrationsTransactionMode: 'all'`) |
-| Tác dụng | Ngày 2026-11-09, migration `AddPayosReconciliation1724000004000` (thêm trạng thái `CANCELLED`, cột `provider_status`, `reconciled_at`) tự chạy khi rolling update payment trong cụm Kubernetes, không cần thao tác tay |
+| Tác dụng | Ngày 2026-11-09, migration `AddPayosReconciliation1724000004000` (thêm trạng thái `CANCELLED`, cột `provider_status`, `reconciled_at`) tự chạy khi bản payment mới khởi động, không cần thao tác tay |
 
 ### 4.3 PayOS (cổng thanh toán)
 
@@ -303,11 +303,11 @@ Mỗi dòng: điều có thể sai nếu không cẩn thận, cơ chế chặn, 
 | 6 | **Tiền về đúng lúc cấp link mới cho đơn** (đơn đổi số tiền) | **Lost update**: request cấp link đọc payment là `PENDING` (không khóa), webhook ghi `SUCCESS`, rồi request ghi đè `EXPIRED`. Tiền đã về nhưng hệ thống nói "hết hạn" | **Sửa ngày 2026-11-09**: `createOrReuse` khóa dòng `PENDING` bằng `FOR UPDATE` rồi mới đọc lại `SUCCESS`. Webhook đang giữ khóa thì request chờ; sau khi chờ, PostgreSQL kiểm lại điều kiện `status = 'PENDING'` trên bản mới nên thấy đã `SUCCESS` và trả về luôn | `SUCCESS` được giữ | Concurrency test 4: 25 vòng chạy đua. **Code cũ: đỏ** (`Expected: "SUCCESS"`, `Received: "EXPIRED"`). **Code mới: xanh** |
 | 7 | Webhook và worker đối soát **cùng báo một giao dịch** | Ghi nhận hai lần | Cả hai nguồn tạo **cùng mã sự kiện** `<paymentLinkId>:<reference>` và cùng mã băm nội dung, đi qua cùng một hàm `recordPayosTransaction` | Lần sau là `DUPLICATE` | Unit test "webhook và đối soát cho cùng mã sự kiện, cùng mã băm" |
 | 8 | Đối soát chốt `CANCELLED` đúng lúc tiền về | Payment vừa `CANCELLED` vừa báo canteen là đã trả | Câu `UPDATE` của đối soát có điều kiện `status IN ('PENDING','EXPIRED')`; webhook khóa dòng. Hai bên chạy lần lượt | Hoặc tiền về trước: `SUCCESS` + 1 sự kiện. Hoặc huỷ trước: `CANCELLED` + 0 sự kiện, khoản tiền chờ hoàn. **Không bao giờ** lẫn lộn | Concurrency test 5 (25 vòng) |
-| 9 | Thu ngân bấm "đã thu tiền mặt" trong lúc khách đang mở QR, hoặc đúng lúc PayOS báo đã trả | Khách trả thêm qua QR; hoặc đơn bị trả hai lần mà không ai biết | Canteen cập nhật đơn bằng câu lệnh có điều kiện (`paymentStatus = 'PENDING'`): bên thắng ghi, bên thua nhận 409 hoặc log `canteen.payment.unapplied` để hoàn tiền. Thu tiền mặt xong, Gateway gọi `release-links` (`PAID_IN_CASH`) để khoá link QR còn mở | Đơn chỉ được trả một lần; khoản thừa có dấu vết | `canteen/src/modules/order/order-payment.service.ts`; kiểm thử đầu-cuối trong cụm |
-| 10 | Khách huỷ đơn khi đang mở QR | Khách vẫn quét mã cũ, tiền về cho đơn đã huỷ | Huỷ đơn xong, Gateway gọi `release-links` (`ORDER_CANCELLED`): payment chốt `CANCELLED` và huỷ link phía PayOS, PayOS không nhận tiền vào link đó nữa. Payment lỗi thì việc huỷ đơn vẫn thành công, link hết hạn sau tối đa 15 phút; tiền lỡ về thì canteen ghi `canteen.payment.unapplied` | Không còn mã QR dùng được cho đơn đã huỷ | Kiểm thử đầu-cuối trong cụm (2026-11-09); test Gateway "Canteen trước, rồi mới đóng thanh toán online" |
-| 14 | **Hai nhân viên cùng bấm "đã hoàn tiền"** cho một khoản | Cả hai cùng chuyển hoàn cho khách, khách nhận gấp đôi | Chốt bằng `UPDATE refund_cases ... WHERE id = $1 AND status = 'OPEN'`: chỉ một câu lệnh đổi được dòng, người sau nhận 409 "Hồ sơ đã được chốt" | Đúng một người chốt, có tên và ghi chú | Concurrency test: 10 người cùng chốt → 1 `RESOLVED`, 9 `ALREADY_RESOLVED`. **Bỏ điều kiện thì đỏ: cả 10 "thành công"**. Kiểm thử trong cụm: 5 lần bấm → 1 lần 200, 4 lần 409 |
+| 9 | Thu ngân bấm "đã thu tiền mặt" trong lúc khách đang mở QR, hoặc đúng lúc PayOS báo đã trả | Khách trả thêm qua QR; hoặc đơn bị trả hai lần mà không ai biết | Canteen cập nhật đơn bằng câu lệnh có điều kiện (`paymentStatus = 'PENDING'`): bên thắng ghi, bên thua nhận 409 hoặc log `canteen.payment.unapplied` để hoàn tiền. Thu tiền mặt xong, Gateway gọi `release-links` (`PAID_IN_CASH`) để khoá link QR còn mở | Đơn chỉ được trả một lần; khoản thừa có dấu vết | `canteen/src/modules/order/order-payment.service.ts`; kiểm thử đầu-cuối (mục 8.3) |
+| 10 | Khách huỷ đơn khi đang mở QR | Khách vẫn quét mã cũ, tiền về cho đơn đã huỷ | Huỷ đơn xong, Gateway gọi `release-links` (`ORDER_CANCELLED`): payment chốt `CANCELLED` và huỷ link phía PayOS, PayOS không nhận tiền vào link đó nữa. Payment lỗi thì việc huỷ đơn vẫn thành công, link hết hạn sau tối đa 15 phút; tiền lỡ về thì canteen ghi `canteen.payment.unapplied` | Không còn mã QR dùng được cho đơn đã huỷ | Kiểm thử đầu-cuối (mục 8.3, 2026-11-09); test Gateway "Canteen trước, rồi mới đóng thanh toán online" |
+| 14 | **Hai nhân viên cùng bấm "đã hoàn tiền"** cho một khoản | Cả hai cùng chuyển hoàn cho khách, khách nhận gấp đôi | Chốt bằng `UPDATE refund_cases ... WHERE id = $1 AND status = 'OPEN'`: chỉ một câu lệnh đổi được dòng, người sau nhận 409 "Hồ sơ đã được chốt" | Đúng một người chốt, có tên và ghi chú | Concurrency test: 10 người cùng chốt → 1 `RESOLVED`, 9 `ALREADY_RESOLVED`. **Bỏ điều kiện thì đỏ: cả 10 "thành công"**. Kiểm thử đầu-cuối: 5 lần bấm → 1 lần 200, 4 lần 409 |
 | 15 | Canteen báo cùng một khoản không áp được **nhiều lần** (message gửi lại) | Mở nhiều hồ sơ, hoàn tiền nhiều lần | Hồ sơ khoá theo mã giao dịch (`ON CONFLICT DO NOTHING`), khoá dòng payment khi mở; khoản đã `REFUNDED` thì không mở lại | Một hồ sơ | Concurrency test: 10 lần đồng thời → 1 `OPENED`, 9 `DUPLICATE`; gửi lại sau khi đã hoàn → `NOT_SUCCESS` |
-| 11 | Chạy **nhiều bản sao** payment (Kubernetes scale) | Hai worker gửi trùng sự kiện, hai worker hết hạn đè nhau | Outbox `SKIP LOCKED`; worker hết hạn và đối soát dùng `UPDATE` có điều kiện; mọi đường ghi tiền đều qua khóa + khóa duy nhất | An toàn; có thể tốn thêm vài lần gọi PayOS | Thiết kế |
+| 11 | Chạy **nhiều bản sao** payment | Hai worker gửi trùng sự kiện, hai worker hết hạn đè nhau | Outbox `SKIP LOCKED`; worker hết hạn và đối soát dùng `UPDATE` có điều kiện; mọi đường ghi tiền đều qua khóa + khóa duy nhất | An toàn; có thể tốn thêm vài lần gọi PayOS | Thiết kế |
 | 12 | **Huỷ đơn đúng lúc request tạo QR đang chờ PayOS** (khoảng 1 giây) | Việc huỷ chạy xong khi link chưa được ghi; request tạo QR ghi link **sau** đó, để lại mã QR còn dùng được cho đơn đã huỷ | Huỷ ghi dấu "đơn đã đóng" (`order_payment_closures`) dưới **cùng advisory lock** với `createOrReuse`. Hai bên chạy lần lượt: tạo trước thì link bị huỷ ngay khi đóng; đóng trước thì tạo link thấy dấu đóng, trả 409 và huỷ link PayOS vừa tạo | Không bao giờ còn link mở cho đơn đã đóng | Concurrency test 6 (25 vòng; cả hai thứ tự đều xảy ra: 6 vòng bị từ chối, 19 vòng bị huỷ sau khi tạo). **Bỏ dấu đóng thì đỏ** |
 | 13 | Huỷ đơn đúng lúc tiền về | Đơn vừa huỷ vừa báo canteen đã trả | Đóng đơn chỉ đổi link còn `PENDING`, webhook khoá dòng; chạy lần lượt | Hoặc tiền về trước: `SUCCESS` + 1 sự kiện (canteen thấy đơn huỷ, ghi để hoàn). Hoặc đóng trước: `CANCELLED`, 0 sự kiện, khoản tiền `REVIEW_REQUIRED` | Concurrency test 7 (25 vòng) |
 
@@ -436,10 +436,10 @@ service khác làm với test cần hạ tầng.
 
 Cả 11 test chạy hết khoảng 4 giây.
 
-### 8.3 Kiểm thử đầu-cuối trong cụm Kubernetes
+### 8.3 Kiểm thử đầu-cuối qua Gateway
 
-Tạo đơn thật qua Gateway, chèn thẳng vào database một link `PENDING` với mã link giả (để không tạo
-link thật trên tài khoản PayOS), rồi thao tác qua Gateway (2026-11-09):
+Chạy toàn bộ backend ở máy dev. Tạo đơn thật qua Gateway, chèn thẳng vào database một link `PENDING`
+với mã link giả (để không tạo link thật trên tài khoản PayOS), rồi thao tác qua Gateway (2026-11-09):
 
 | Bước | Kết quả |
 | --- | --- |
@@ -449,7 +449,7 @@ link thật trên tài khoản PayOS), rồi thao tác qua Gateway (2026-11-09):
 | Log | Payment ghi cảnh báo không huỷ được link phía PayOS (đúng, vì mã link là giả); Gateway không có lỗi |
 
 Saga hoàn tiền (2026-11-11). Đơn bị huỷ thẳng trong database (giả lập lúc Payment không được báo, link
-còn mở), rồi webhook tiền về được ký bằng checksum key của cụm và gửi vào Gateway của cụm:
+còn mở), rồi webhook tiền về được ký bằng checksum key của môi trường thử và gửi vào Gateway của nó:
 
 | Bước | Kết quả |
 | --- | --- |
@@ -670,4 +670,3 @@ nữa với tổng đơn.
 | Đóng thanh toán online khi huỷ đơn / thu tiền mặt | Payment: `releaseOrderLinks` trong `payment.service.ts`, `closeOrder` trong `payment.repository.ts`, migration `1724000005000-add-order-payment-closures.ts`; chữ ký: `common/security/payment-request-context.ts`, `common/guards/gateway-auth.guard.ts`. Gateway: `canteen-order.controller.ts`, `PaymentService.releaseOrderLinks` |
 | Canteen áp sự kiện | `canteen/src/modules/order/order-payment.service.ts` |
 | Web: hộp thoại QR, hỏi trạng thái, quay về từ PayOS | `nrapp-user-web/app/(user)/can-tin/payos-payment-panel.tsx` |
-| Chạy trong Kubernetes | `backend/k8s/apps/payment.yaml`, `backend/docs/KUBERNETES.md` |
