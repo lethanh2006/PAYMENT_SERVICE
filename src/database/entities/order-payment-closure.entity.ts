@@ -16,11 +16,11 @@ import type { ReleaseReason } from '../../common/security/payment-request-contex
 )
 export class OrderPaymentClosureEntity {
   @PrimaryColumn({ name: 'order_id', type: 'varchar', length: 64 })
-  orderId: string;
+  orderId!: string;
 
   @Column({ type: 'varchar', length: 32 })
-  reason: ReleaseReason;
+  reason!: ReleaseReason;
 
   @CreateDateColumn({ name: 'closed_at', type: 'timestamptz' })
-  closedAt: Date;
+  closedAt!: Date;
 }

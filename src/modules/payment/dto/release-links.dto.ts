@@ -9,5 +9,5 @@ export class ReleaseLinksDto {
   @IsIn(RELEASE_REASONS, {
     message: `reason phải là một trong ${RELEASE_REASONS.join(', ')}`,
   })
-  reason: ReleaseReason;
+  reason!: ReleaseReason;
 }

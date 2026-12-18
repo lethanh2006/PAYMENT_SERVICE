@@ -27,16 +27,16 @@ export enum WebhookProcessingStatus {
 @Unique('uq_webhook_provider_event', ['provider', 'providerEventId'])
 export class WebhookReceiptEntity {
   @PrimaryColumn('uuid')
-  id: string;
+  id!: string;
 
   @Column({ type: 'varchar', length: 24 })
-  provider: string;
+  provider!: string;
 
   @Column({ name: 'provider_event_id', type: 'varchar', length: 128 })
-  providerEventId: string;
+  providerEventId!: string;
 
   @Column({ name: 'payment_id', type: 'uuid', nullable: true })
-  paymentId: string | null;
+  paymentId!: string | null;
 
   /** Chỉ để khai báo khóa ngoại; code đọc và ghi qua `paymentId`. */
   @ManyToOne(() => PaymentEntity, { onDelete: 'SET NULL' })
@@ -47,13 +47,13 @@ export class WebhookReceiptEntity {
   payment?: PaymentEntity;
 
   @Column({ name: 'payload_hash', type: 'char', length: 64 })
-  payloadHash: string;
+  payloadHash!: string;
 
   @Column({ name: 'signature_timestamp', type: 'bigint', nullable: true })
-  signatureTimestamp: string | null;
+  signatureTimestamp!: string | null;
 
   @Column({ type: 'varchar', length: 32 })
-  status: WebhookProcessingStatus;
+  status!: WebhookProcessingStatus;
 
   @Column({
     name: 'failure_reason',
@@ -61,11 +61,11 @@ export class WebhookReceiptEntity {
     length: 255,
     nullable: true,
   })
-  failureReason: string | null;
+  failureReason!: string | null;
 
   @CreateDateColumn({ name: 'received_at', type: 'timestamptz' })
-  receivedAt: Date;
+  receivedAt!: Date;
 
   @Column({ name: 'processed_at', type: 'timestamptz', nullable: true })
-  processedAt: Date | null;
+  processedAt!: Date | null;
 }

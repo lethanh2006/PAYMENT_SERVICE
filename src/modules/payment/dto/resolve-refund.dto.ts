@@ -6,7 +6,7 @@ export class ResolveRefundDto {
   @IsIn(['REFUNDED', 'DISMISSED'], {
     message: 'outcome phải là REFUNDED hoặc DISMISSED',
   })
-  outcome: RefundOutcome;
+  outcome!: RefundOutcome;
 
   @IsOptional()
   @IsString()

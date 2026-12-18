@@ -35,13 +35,13 @@ export type RefundStatus = 'OPEN' | 'REFUNDED' | 'DISMISSED';
 @Index('idx_refund_cases_status_created', ['status', 'createdAt'])
 export class RefundCaseEntity {
   @PrimaryColumn('uuid')
-  id: string;
+  id!: string;
 
   @Column({ name: 'provider_event_id', type: 'varchar', length: 128 })
-  providerEventId: string;
+  providerEventId!: string;
 
   @Column({ name: 'payment_id', type: 'uuid', nullable: true })
-  paymentId: string | null;
+  paymentId!: string | null;
 
   /** Chỉ để khai báo khóa ngoại; code đọc và ghi qua `paymentId`. */
   @ManyToOne(() => PaymentEntity, { onDelete: 'SET NULL' })
@@ -52,22 +52,22 @@ export class RefundCaseEntity {
   payment?: PaymentEntity;
 
   @Column({ name: 'order_id', type: 'varchar', length: 64, nullable: true })
-  orderId: string | null;
+  orderId!: string | null;
 
   @Column({ type: 'bigint', transformer: bigintNumberTransformer })
-  amount: number;
+  amount!: number;
 
   @Column({ type: 'varchar', length: 255 })
-  reason: string;
+  reason!: string;
 
   @Column({ type: 'varchar', length: 24 })
-  source: RefundSource;
+  source!: RefundSource;
 
   @Column({ type: 'varchar', length: 16, default: 'OPEN' })
-  status: RefundStatus;
+  status!: RefundStatus;
 
   @Column({ name: 'resolved_by', type: 'varchar', length: 64, nullable: true })
-  resolvedBy: string | null;
+  resolvedBy!: string | null;
 
   @Column({
     name: 'resolution_note',
@@ -75,14 +75,14 @@ export class RefundCaseEntity {
     length: 500,
     nullable: true,
   })
-  resolutionNote: string | null;
+  resolutionNote!: string | null;
 
   @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
-  resolvedAt: Date | null;
+  resolvedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
-  createdAt: Date;
+  createdAt!: Date;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
-  updatedAt: Date;
+  updatedAt!: Date;
 }
