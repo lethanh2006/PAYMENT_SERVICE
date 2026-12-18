@@ -5,7 +5,7 @@ tiền đi qua những đâu, công nghệ nào giữ cho nó đúng, vì sao ch
 khi **hai người cùng giao dịch** hoặc khi **giao dịch thất bại**. Mỗi đảm bảo đều chỉ ra được nằm ở
 file nào và được test nào chứng minh.
 
-Cùng phong cách với [docs/DEVOPS.md](../docs/DEVOPS.md). Mỗi công nghệ được trình bày theo:
+Cùng phong cách với [_vps-archive/docs/DEVOPS.md](../_vps-archive/docs/DEVOPS.md). Mỗi công nghệ được trình bày theo:
 **khái niệm → vì sao chọn → áp dụng ở đâu → tối ưu được gì → tác dụng (và cái giá)**.
 
 > **Hiện trạng (2026-11-09)**
@@ -131,7 +131,7 @@ NRApp tính lại chữ ký, khớp mới tin. Không có key thì không giả 
   bên nhận idempotent**.
 - **Outbox**: thay vì vừa ghi database vừa gửi RabbitMQ (hai hệ thống, không có transaction chung),
   ghi "lá thư cần gửi" vào bảng `outbox_events` **trong cùng transaction** với thay đổi dữ liệu; một
-  worker gửi đi sau. Chi tiết chung: [docs/DEVOPS.md](../docs/DEVOPS.md), mục 6.7.
+  worker gửi đi sau. Chi tiết chung: [_vps-archive/docs/DEVOPS.md](../_vps-archive/docs/DEVOPS.md), mục 6.7.
 - **Saga và bù trừ** (compensation): một nghiệp vụ trải qua nhiều service không có transaction chung,
   nên khi bước sau thất bại thì phải chạy **bước bù** (ví dụ hoàn tiền). Ở NRApp: Canteen không áp được
   tiền vào đơn thì gửi sự kiện ngược về Payment, Payment mở hồ sơ hoàn tiền, nhân viên chốt (mục 9).

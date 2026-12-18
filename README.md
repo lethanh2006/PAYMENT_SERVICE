@@ -12,8 +12,6 @@ PostgreSQL (TypeORM) vì dữ liệu là tiền và đối soát: cần ACID, r�
 idempotency webhook và outbox phát sự kiện an toàn bằng `FOR UPDATE SKIP LOCKED`. Service
 nối với Canteen bằng sự kiện, không dùng chung database.
 
-Đánh giá đầy đủ và các quyết định đang chờ: [docs/DATA_STORES.md](../docs/DATA_STORES.md).
-
 ## Luồng chính
 
 1. Client gọi Gateway `POST /api/payment/orders/:orderId/payos`. Gateway đọc đơn từ
