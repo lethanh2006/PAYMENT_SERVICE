@@ -29,11 +29,15 @@ nối với Canteen bằng sự kiện, không dùng chung database.
 7. Outbox phát `payment.succeeded.v1` tới queue `canteen.payment.succeeded.v1`; Canteen
    đặt đơn `PAID`, `COMPLETED`, `paymentMethod=PAYOS` và giải phóng bàn. Đơn đã hủy, đã
    trả trước đó hoặc lệch tiền không bị sửa: Canteen ghi log `canteen.payment.unapplied`
-   để nhân viên hoàn tiền thủ công.
+   và gửi `canteen.payment.unapplied.v1` về queue `payment.canteen.payment.unapplied.v1`;
+   Payment mở một hồ sơ hoàn tiền (`refund_cases`) để nhân viên chuyển trả rồi chốt
+   ([PAYMENT.md](PAYMENT.md) mục 9.1).
 
 Webhook sai chữ ký nhận 400; webhook đúng chữ ký luôn nhận 200, kể cả khi cần đối soát,
-để PayOS không gửi lại. Khi đăng ký webhook trên PayOS, PayOS gửi một giao dịch thử với
-`orderCode` không tồn tại; giao dịch này được lưu `REVIEW_REQUIRED` và vẫn nhận 200.
+để PayOS không gửi lại. Tiền về mà không ghi nhận được (lệch tiền, trả trùng, link đã huỷ,
+mã lạ) thì biên nhận lưu `REVIEW_REQUIRED` và mở hồ sơ hoàn tiền trong cùng transaction.
+Khi đăng ký webhook trên PayOS, PayOS gửi một giao dịch thử với `orderCode` không tồn tại;
+giao dịch này cũng mở một hồ sơ nếu PayOS báo `code` là `00`, nhân viên chốt "Bỏ qua".
 
 Outbox mặc định retry vô hạn với exponential backoff khi RabbitMQ gián đoạn.
 Chỉ đặt `PAYMENT_OUTBOX_MAX_ATTEMPTS` thành số dương nếu đã có quy trình cảnh

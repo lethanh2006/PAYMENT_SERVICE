@@ -268,7 +268,7 @@ Mọi thay đổi trạng thái đều có **điều kiện bảo vệ** trong c
 | --- | --- |
 | Khái niệm | Hàng đợi message bền; outbox là bảng sự kiện ghi cùng transaction rồi gửi sau |
 | Vì sao chọn | Gọi HTTP thẳng sang canteen sẽ mất sự kiện nếu canteen đang tắt. Hàng đợi giữ message tới khi canteen nhận |
-| Áp dụng ở đâu | `modules/outbox/outbox.publisher.ts`: lấy việc bằng `FOR UPDATE SKIP LOCKED`, giữ chỗ 30 giây, gửi với `messageId` = mã sự kiện, message `persistent`, chờ RabbitMQ xác nhận (*publisher confirm*), lỗi thì thử lại sau `min(300, 2^n)` giây |
+| Áp dụng ở đâu | `modules/outbox/outbox.publisher.ts`: lấy việc bằng `FOR UPDATE SKIP LOCKED`, giữ chỗ 30 giây, gửi với `messageId` = mã sự kiện, message `persistent`, chờ RabbitMQ xác nhận (*publisher confirm*), lỗi thì thử lại sau 2, 4, 8… giây, tối đa 256 giây (`min(300, 2^min(n, 8))`, n là số lần đã thử) |
 | Tối ưu được gì | Không mất sự kiện; nhiều bản sao payment chạy song song không gửi trùng |
 | Cái giá | Canteen cập nhật đơn **trễ** khoảng 1 giây so với lúc tiền về (nhất quán sau cùng); bên nhận phải idempotent |
 
@@ -334,7 +334,7 @@ commit, đè mất `SUCCESS`.
 | 4 | **Webhook không tới** (server tắt lúc PayOS gọi, mạng lỗi) | Hộp thoại vẫn chờ | Worker đối soát (mục 7) hỏi PayOS sau tối đa khoảng 2 phút chờ + 1 phút chu kỳ, thấy đã trả thì ghi nhận qua đường của webhook | `SUCCESS`, canteen được báo; log `payment.reconcile.recovered` |
 | 5 | Webhook sai chữ ký (giả mạo hoặc sai key) | Không ảnh hưởng | Trả 400, không ghi gì | Không đổi |
 | 6 | Payment sập **giữa** transaction ghi nhận tiền | Không ảnh hưởng | PostgreSQL huỷ cả transaction, kể cả biên nhận. Lần gửi lại của PayOS (nếu có) hoặc đối soát sẽ xử lý lại từ đầu | Không có trạng thái nửa vời |
-| 7 | RabbitMQ sập sau khi đã ghi `SUCCESS` | Web vẫn thấy "đã thanh toán" (đọc từ payment) | Outbox thử lại với thời gian chờ tăng dần, tối đa 5 phút một lần, mặc định không bao giờ bỏ | Canteen nhận sự kiện khi RabbitMQ lên lại |
+| 7 | RabbitMQ sập sau khi đã ghi `SUCCESS` | Web vẫn thấy "đã thanh toán" (đọc từ payment) | Mất kết nối thì outbox tạm dừng, không tốn lượt thử, và gửi tiếp khi kết nối lại (thử kết nối mỗi 5 giây). Lần gửi lỗi giữa chừng thì chờ tăng dần, tối đa 256 giây; mặc định không bao giờ bỏ | Canteen nhận sự kiện khi RabbitMQ lên lại |
 | 8 | Canteen sập | Đơn chưa đổi "Đã thanh toán" | Message nằm trong queue bền | Đơn cập nhật khi canteen lên lại |
 | 9 | Canteen lỗi database lúc áp sự kiện | Như trên | Message vào queue `.retry`, 5 giây sau thử lại; message sai định dạng vào `.dead` | Đơn cập nhật khi lỗi hết |
 | 10 | Khách chuyển **thiếu hoặc thừa** tiền | Hộp thoại không báo thành công | Số tiền lệch: không ghi `SUCCESS`, biên nhận `REVIEW_REQUIRED` kèm lý do, mở hồ sơ hoàn tiền trong cùng transaction | Hồ sơ hoàn tiền chờ admin |

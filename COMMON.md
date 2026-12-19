@@ -16,11 +16,13 @@ khi bật `PAYMENT_PUBLIC_ENTRY_LOG_REJECTIONS=true`.
 | --- | --- |
 | `middleware` | Request ID cho hai nhánh trên và log rejection của public entry. |
 | `guards` | Đọc, xác thực identity Gateway và gắn user vào request. |
-| `security` | Kiểm tra HMAC Gateway và tạo nội dung ký cho `create-qr`. |
+| `security` | Kiểm tra HMAC Gateway và tạo nội dung ký cho `create-qr`, `release-links` và chốt hồ sơ hoàn tiền. |
 | `interfaces` | Kiểu user, request và thông tin lỗi HTTP dùng chung. |
+| `errors` | `AppException` và danh mục mã lỗi nghiệp vụ (`error-codes.ts`). |
 | `filters` | Chuyển exception thành response HTTP, ghi log lỗi ngoài dự kiến. |
+| `pipes` | Tạo lỗi validation 422 chỉ kèm tên field an toàn. |
 | `logging` | Khởi tạo logger Payment, adapter Nest và flush khi dừng service. |
-| `utils` | Lấy user ID và tạo lỗi validation 422 với tên field an toàn. |
+| `utils` | Lấy user ID từ payload Gateway. |
 
 Nghiệp vụ PayOS (client API, chữ ký checksum), worker hết hạn và worker đối soát
 với PayOS nằm trong `modules/payment`. Webhook và đối soát cùng ghi tiền qua
